@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<!--
+  Frame template for the Footsteps read-along videos.
+  Not a page anyone visits: video/render.js loads it in a headless browser at
+  1920x1080, feeds it one story, and photographs it once per word change.
+
+  It has three "views" (title card, story page, closing card) and exposes
+  window.FS.init(story) / window.FS.show(state). Nothing here animates on its
+  own — every frame is an explicit state, so renders are repeatable.
+-->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Footsteps read-along frame</title>
+<style>
+/*__FONT_FACES__*/
+:root {
+  --parchment: #fdf6e3;
+  --parchment-dark: #f0e6c8;
+  --ink: #2c1a0e;
+  --ink-light: #5c3d1e;
+  --gold: #c9a227;
+  --gold-bright: #f0c040;
+  --crimson: #8b1a1a;
+  --era: #8b1a1a;      /* era colour, set per story */
+  --fs: 56px;          /* story text size, set per reading level */
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--parchment); color: var(--ink); }
+body { position: relative; font-family: 'Lora', Georgia, serif; -webkit-font-smoothing: antialiased; }
+.emo { font-family: 'Noto Color Emoji', 'Apple Color Emoji', 'Segoe UI Emoji', sans-serif; font-style: normal; }
+
+/* Every view is always laid out (so text can be measured) but only one is visible. */
+.view { position: absolute; inset: 0; visibility: hidden; }
+body[data-view="intro"] #intro,
+body[data-view="page"] #page,
+body[data-view="outro"] #outro { visibility: visible; }
+
+/* ── story page ───────────────────────────────────────────── */
+#hdr {
+  position: absolute; left: 0; right: 0; top: 0; height: 96px; background: var(--ink);
+  display: flex; align-items: center; justify-content: space-between; gap: 48px; padding: 0 72px;
+}
+#hdr .t { font-family: 'Cinzel', serif; font-weight: 700; font-size: 36px; letter-spacing: 0.03em; color: var(--parchment); white-space: nowrap; display: flex; align-items: center; gap: 20px; }
+#hdr .t .emo { font-size: 38px; line-height: 1; }
+#hdr .ref { font-family: 'Source Sans 3', sans-serif; font-weight: 600; font-size: 24px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--gold-bright); white-space: nowrap; }
+#track { position: absolute; left: 0; right: 0; top: 96px; height: 8px; background: var(--parchment-dark); }
+#bar { height: 100%; width: 0; background: linear-gradient(90deg, var(--gold), var(--gold-bright)); }
+
+#textwrap { position: absolute; left: 170px; right: 170px; top: 104px; bottom: 72px; display: flex; flex-direction: column; justify-content: center; }
+#text, #meas { width: 1580px; font-family: 'Lora', serif; font-size: var(--fs); line-height: 1.7; color: var(--ink); }
+#meas { position: absolute; left: -6000px; top: 0; visibility: hidden; }
+.para + .para { margin-top: 0.62em; }
+.para.dropcap { display: flow-root; }
+.para.dropcap::first-letter { font-family: 'Cinzel', serif; font-weight: 700; font-size: 3.05em; float: left; line-height: 0.82; margin: 0.07em 0 0 -0.03em; padding: 0 0.05em 0 0.03em; color: var(--crimson); }
+/* While the story's first word is being read, its big capital is highlighted
+   too, so the whole word ("Before", not "efore") lights up. */
+.para.dropcap.capon::first-letter { background: var(--gold); border-radius: 0.05em; }
+/* The paragraph being read gets the same faint gold wash the site uses. Drawn
+   with a spread shadow so it never changes the layout. */
+.para.active { background: rgba(201,162,39,0.07); box-shadow: 0 0 0 18px rgba(201,162,39,0.07); border-radius: 6px; }
+/* The spoken word. Padding is cancelled by an equal negative margin, so the
+   highlight can never shift a letter or re-wrap a line. */
+.w.on { background: var(--gold); color: var(--ink); border-radius: 0.16em; padding: 0.02em 0.13em; margin: 0 -0.13em; }
+
+#ftr {
+  position: absolute; left: 72px; right: 72px; bottom: 0; height: 72px;
+  display: flex; align-items: center; justify-content: space-between;
+  font-family: 'Source Sans 3', sans-serif; font-weight: 600; font-size: 22px; letter-spacing: 0.14em; text-transform: uppercase; color: rgba(92,61,30,0.66);
+}
+#ftr b { font-family: 'Cinzel', serif; font-weight: 700; letter-spacing: 0.26em; color: var(--ink-light); margin-right: 18px; }
+
+/* ── title card + closing card ────────────────────────────── */
+.card { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 0 150px 90px; }
+.card .stripe { position: absolute; left: 0; right: 0; top: 0; height: 14px; background: var(--era); }
+.card .frame { position: absolute; inset: 40px; border: 3px solid var(--gold); border-radius: 8px; }
+.card .frame::after { content: ''; position: absolute; inset: 12px; border: 1px solid rgba(201,162,39,0.55); border-radius: 4px; }
+.card .eyebrow { font-family: 'Source Sans 3', sans-serif; font-weight: 700; font-size: 30px; letter-spacing: 0.28em; text-indent: 0.28em; text-transform: uppercase; white-space: nowrap; color: var(--era); }
+.card .divider { width: 560px; height: 2px; margin: 40px 0 36px; background: linear-gradient(90deg, rgba(201,162,39,0), var(--gold) 30%, var(--gold) 70%, rgba(201,162,39,0)); position: relative; flex-shrink: 0; }
+.card .divider::after { content: ''; position: absolute; left: 50%; top: 50%; width: 14px; height: 14px; background: var(--gold); transform: translate(-50%, -50%) rotate(45deg); box-shadow: 0 0 0 8px var(--parchment); }
+.card .brand { position: absolute; left: 0; right: 0; bottom: 84px; text-align: center; }
+.card .brand .name { font-family: 'Cinzel', serif; font-weight: 700; font-size: 32px; letter-spacing: 0.34em; text-indent: 0.34em; color: var(--ink); }
+.card .brand .tag { font-family: 'Source Sans 3', sans-serif; font-weight: 600; font-size: 21px; letter-spacing: 0.22em; text-indent: 0.22em; text-transform: uppercase; color: var(--ink-light); margin-top: 10px; }
+
+#intro .emo { font-size: 128px; line-height: 1.1; margin-bottom: 26px; }
+#intro h1 { font-family: 'Cinzel', serif; font-weight: 700; font-size: 128px; line-height: 1.12; letter-spacing: 0.01em; color: var(--ink); max-width: 1560px; margin-top: 22px; text-wrap: balance; }
+#intro .ref { font-family: 'Lora', serif; font-style: italic; font-size: 50px; color: var(--ink-light); }
+#intro .kind { font-family: 'Source Sans 3', sans-serif; font-weight: 700; font-size: 25px; letter-spacing: 0.26em; text-indent: 0.26em; text-transform: uppercase; color: var(--ink-light); margin-top: 34px; padding: 12px 34px; border: 2px solid rgba(201,162,39,0.6); border-radius: 999px; background: rgba(240,230,200,0.55); }
+
+#outro .idea { font-family: 'Lora', serif; font-size: 52px; line-height: 1.5; color: var(--ink); max-width: 1440px; margin-top: 30px; text-wrap: balance; }
+#outro .next { font-family: 'Lora', serif; font-style: italic; font-size: 38px; color: var(--ink-light); max-width: 1300px; text-wrap: balance; }
+#outro .url { font-family: 'Cinzel', serif; font-weight: 700; font-size: 48px; letter-spacing: 0.08em; color: var(--gold-bright); background: var(--ink); padding: 20px 64px; border-radius: 999px; margin-top: 30px; }
+</style>
+</head>
+<body data-view="intro">
+
+  <!-- title card -->
+  <section class="view card" id="intro">
+    <div class="stripe"></div><div class="frame"></div>
+    <div class="emo" id="iEmoji"></div>
+    <div class="eyebrow" id="iEra"></div>
+    <h1 id="iTitle"></h1>
+    <div class="divider"></div>
+    <div class="ref" id="iRef"></div>
+    <div class="kind" id="iKind"></div>
+    <div class="brand"><div class="name">FOOTSTEPS</div><div class="tag">A Journey Through Scripture</div></div>
+  </section>
+
+  <!-- story page -->
+  <section class="view" id="page">
+    <div id="hdr">
+      <div class="t"><span class="emo" id="hEmoji"></span><span id="hTitle"></span></div>
+      <div class="ref" id="hRef"></div>
+    </div>
+    <div id="track"><div id="bar"></div></div>
+    <div id="textwrap"><div id="text"></div></div>
+    <div id="ftr"><div><b>FOOTSTEPS</b><span id="fSite"></span></div><div id="fPage"></div></div>
+    <div id="meas"></div>
+  </section>
+
+  <!-- closing card -->
+  <section class="view card" id="outro">
+    <div class="stripe"></div><div class="frame"></div>
+    <div class="eyebrow">The Big Idea</div>
+    <div class="idea" id="oIdea"></div>
+    <div class="divider"></div>
+    <div class="next" id="oNext"></div>
+    <div class="url" id="oUrl"></div>
+    <div class="brand"><div class="name">FOOTSTEPS</div><div class="tag">A Journey Through Scripture</div></div>
+  </section>
+
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var PAGE_PADDING = 36;                 // breathing room above and below the text
+  var st = { pages: [], cur: -1, on: null, onPara: null, total: 0 };
+
+  function esc(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+
+  function blockHTML(b) {
+    return '<p class="para' + (b.dropcap ? ' dropcap' : '') + '">' +
+      b.words.map(function (w) { return '<span class="w" data-i="' + w.i + '">' + esc(w.t) + '</span>'; }).join(' ') +
+      '</p>';
+  }
+  function heightOf(blocks) {
+    var m = $('meas');
+    m.innerHTML = blocks.map(blockHTML).join('');
+    return m.getBoundingClientRect().height;
+  }
+
+  // A paragraph too long for one page is split at sentence ends into the fewest
+  // pages that fit, keeping the pieces as even as possible.
+  function splitToFit(block, fits) {
+    var words = block.words, ends = [];              // word counts at which a sentence ends
+    for (var i = 0; i < words.length; i++) {
+      if (/[.!?]["'”’)\]]*$/.test(words[i].t)) ends.push(i + 1);
+    }
+    if (!ends.length || ends[ends.length - 1] !== words.length) ends.push(words.length);
+    var piece = function (a, b, first) { return { words: words.slice(a, b), dropcap: first && block.dropcap }; };
+
+    for (var k = 2; k <= ends.length; k++) {
+      var cuts = [], last = 0, ok = true;
+      for (var j = 1; j < k; j++) {
+        var target = (words.length * j) / k, best = -1;
+        for (var e = 0; e < ends.length - 1; e++) {
+          if (ends[e] <= last) continue;
+          if (best < 0 || Math.abs(ends[e] - target) < Math.abs(best - target)) best = ends[e];
+        }
+        if (best < 0) { ok = false; break; }
+        cuts.push(best); last = best;
+      }
+      if (!ok) continue;
+      var bounds = [0].concat(cuts, [words.length]), out = [];
+      for (var c = 0; c < bounds.length - 1; c++) out.push(piece(bounds[c], bounds[c + 1], c === 0));
+      if (out.every(function (o) { return fits([o]); })) return out;
+    }
+    // Last resort (one enormous sentence): fill each page word by word.
+    var res = [], start = 0;
+    while (start < words.length) {
+      var end = start + 1;
+      while (end < words.length && fits([piece(start, end + 1, start === 0)])) end++;
+      res.push(piece(start, end, start === 0));
+      start = end;
+    }
+    return res;
+  }
+
+  function paginate(paras, avail) {
+    var pages = [], cur = [];
+    var fits = function (blocks) { return heightOf(blocks) <= avail + 0.5; };
+    paras.forEach(function (p, idx) {
+      var block = { words: p, dropcap: idx === 0 };
+      if (fits(cur.concat([block]))) { cur.push(block); return; }
+      if (cur.length) { pages.push(cur); cur = []; }
+      if (fits([block])) { cur.push(block); return; }
+      var parts = splitToFit(block, fits);
+      for (var i = 0; i < parts.length - 1; i++) pages.push([parts[i]]);
+      cur = [parts[parts.length - 1]];
+    });
+    if (cur.length) pages.push(cur);
+    return pages;
+  }
+
+  // Shrink an element's font until it fits the given box.
+  function fit(el, startPx, minPx, maxW, maxH) {
+    var px = startPx;
+    el.style.fontSize = px + 'px';
+    while (px > minPx && (el.scrollWidth > maxW + 1 || el.getBoundingClientRect().height > maxH + 1)) {
+      px -= 2; el.style.fontSize = px + 'px';
+    }
+    return px;
+  }
+
+  async function init(d) {
+    var root = document.documentElement.style;
+    root.setProperty('--fs', d.fontPx + 'px');
+    root.setProperty('--era', d.eraColor);
+
+    $('iEmoji').textContent = d.emoji; $('hEmoji').textContent = d.emoji;
+    $('iEra').textContent = d.eyebrow;
+    $('iTitle').textContent = d.title; $('hTitle').textContent = d.title;
+    $('iRef').textContent = d.book; $('hRef').textContent = d.book;
+    $('iKind').textContent = d.kind;
+    $('fSite').textContent = d.site; $('oUrl').textContent = d.site;
+    $('oIdea').textContent = d.bigIdea;
+    $('oNext').textContent = d.next;
+
+    var faces = ['400 40px Lora', 'italic 400 40px Lora', '600 40px Cinzel', '700 40px Cinzel', '600 40px "Source Sans 3"', '700 40px "Source Sans 3"'];
+    await Promise.all(faces.map(function (f) { return document.fonts.load(f); }));
+    await document.fonts.ready;
+    var fontsOk = faces.every(function (f) { return document.fonts.check(f); });
+
+    // Same word-splitting the site uses: the paragraph's text, split on whitespace.
+    var gi = 0, tmp = document.createElement('div');
+    var paras = d.paragraphs.map(function (p) {
+      tmp.innerHTML = p;
+      return tmp.textContent.split(/\s+/).filter(Boolean).map(function (t) { return { t: t, i: gi++ }; });
+    });
+    st.total = gi;
+    st.pages = paginate(paras, $('textwrap').clientHeight - PAGE_PADDING * 2);
+    st.cur = -1;
+
+    fit($('iEra'), 30, 20, 1560, 60);
+    var titlePx = fit($('iTitle'), 128, 72, 1560, 300);
+    var ideaPx = fit($('oIdea'), 52, 34, 1440, 330);
+
+    // Layout facts the renderer checks, so a story that does not fit is caught
+    // instead of quietly producing a cramped or clipped frame.
+    var box = function (sel) { return document.querySelector(sel).getBoundingClientRect(); };
+    var layout = {
+      avail: $('textwrap').clientHeight - PAGE_PADDING * 2,
+      introGap: Math.round(box('#intro .brand').top - box('#intro .kind').bottom),
+      outroGap: Math.round(box('#outro .brand').top - box('#outro .url').bottom),
+      headerGap: Math.round(box('#hdr .ref').left - box('#hdr .t').right),
+      titleLines: Math.round(box('#iTitle').height / (titlePx * 1.12))
+    };
+
+    return {
+      fontsOk: fontsOk, wordCount: gi, titlePx: titlePx, ideaPx: ideaPx, layout: layout,
+      pages: st.pages.map(function (pg) {
+        var lastBlock = pg[pg.length - 1];
+        return { first: pg[0].words[0].i, last: lastBlock.words[lastBlock.words.length - 1].i, blocks: pg.length, height: Math.round(heightOf(pg)) };
+      })
+    };
+  }
+
+  // state: { view: 'intro' | 'page' | 'outro', alpha, page, word, progress }
+  function show(s) {
+    document.body.dataset.view = s.view;
+    var a = s.alpha == null ? 1 : s.alpha;
+    if (s.view === 'intro') { $('intro').style.opacity = a; return; }
+    if (s.view === 'outro') { $('outro').style.opacity = a; return; }
+
+    var text = $('text');
+    if (s.page !== st.cur) {
+      text.innerHTML = st.pages[s.page].map(blockHTML).join('');
+      st.cur = s.page; st.on = null; st.onPara = null;
+      $('fPage').textContent = 'Page ' + (s.page + 1) + ' of ' + st.pages.length;
+    }
+    text.style.opacity = a;
+    if (st.on) st.on.classList.remove('on');
+    if (st.onPara) st.onPara.classList.remove('active', 'capon');
+    st.on = null; st.onPara = null;
+    if (s.word >= 0) {
+      var el = text.querySelector('[data-i="' + s.word + '"]');
+      if (el) {
+        var para = el.parentElement;
+        el.classList.add('on'); para.classList.add('active');
+        if (para.classList.contains('dropcap') && el === para.firstElementChild) para.classList.add('capon');
+        st.on = el; st.onPara = para;
+      }
+    }
+    $('bar').style.width = (Math.max(0, Math.min(1, s.progress || 0)) * 100).toFixed(3) + '%';
+  }
+
+  window.FS = { init: init, show: show };
+})();
+</script>
+</body>
+</html>

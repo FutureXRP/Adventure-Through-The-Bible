@@ -507,6 +507,43 @@ git push
 
 ---
 
+## Read-Along Videos (YouTube)
+
+### What it is
+`video/render.js` turns any story into a 1920×1080 MP4: the story text paged like
+a book in the site's look, with each word highlighted as the narrator says it.
+It reuses the site's narration (`audio/<id>.mp3`) and per-word timing
+(`audio/<id>.json`), so no new audio is generated. Each video opens with a title
+card and closes with the story's Big Idea and the site address.
+
+### Script usage
+```bash
+node video/render.js creation              # one story, ages 9–12
+node video/render.js creation --tier 2     # the ages 5–8 text and narration
+node video/render.js --all                 # all 100 (skips ones already made)
+node video/render.js --all --check         # only verify text and narration line up
+```
+Needs Node, Playwright with Chromium, and ffmpeg 5 or newer. Output goes to
+`video/out/` (git-ignored: the MP4s are large and can always be re-rendered).
+
+### How it works
+- `video/template.html` is opened in a headless browser, which lays the story
+  out into pages (a paragraph too long for one page is split at a sentence end).
+- The browser is photographed once per on-screen change (a new word, a page
+  turn); ffmpeg holds each picture for exactly as long as the narration says.
+- The renderer refuses to run if the text and narration do not line up word for
+  word, if a layout does not fit, or if ffmpeg's frame times differ from the plan.
+
+### Notes
+- Fonts are bundled in `video/fonts/` (Lora, Cinzel, Source Sans 3, all SIL OFL)
+  so renders look the same on any machine.
+- Timing knobs (title card length, page-turn lead, closing card length) are in
+  the `TIMING` block at the top of `video/render.js`.
+- After editing a story's text, regenerate its audio first (see above), then
+  re-render the video with `--force`.
+
+---
+
 ## Design System
 
 ### Fonts
